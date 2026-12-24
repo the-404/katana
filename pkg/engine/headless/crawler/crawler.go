@@ -752,7 +752,7 @@ func (c *Crawler) crawlFn(ctx context.Context, action *types.Action, page *brows
 	if c.options.AutomaticFormFill && len(formActions) > 0 {
 		for i := len(formActions) - 1; i >= 0; i-- {
 			nav := formActions[i]
-			if err := c.dispatchCrawlAction(ctx, nav, page, false); err != nil {
+			if err := c.executeCrawlStateAction(ctx, nav, page); err != nil {
 				c.logger.Debug("eager form fill failed",
 					slog.String("form", nav.Form.ID),
 					slog.String("error", err.Error()),
