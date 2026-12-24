@@ -695,6 +695,7 @@ func (c *Crawler) crawlFn(ctx context.Context, action *types.Action, page *brows
 	// page can fail every click and stop the crawl before it reaches them
 	drainedRoutes = true
 	navigations = append(c.spaRouteActions(page, pageState.URL), navigations...)
+	var formActions []*types.Action
 	for _, nav := range navigations {
 		key := navigationKey(nav)
 		if _, ok := c.uniqueActions[key]; ok {
@@ -707,6 +708,13 @@ func (c *Crawler) crawlFn(ctx context.Context, action *types.Action, page *brows
 			c.logger.Debug("Skipping Found logout page",
 				slog.String("url", nav.Element.Attributes["href"]),
 			)
+			continue
+		}
+		if nav.Type == types.ActionTypeFillForm {
+			// form actions are eager-dispatched below (reverse DOM order)
+			nav.OriginID = pageState.UniqueID
+			nav.Depth = pageState.Depth
+			formActions = append(formActions, nav)
 			continue
 		}
 		if c.similarLinkFollowed(nav, linkBase) {
@@ -731,6 +739,29 @@ func (c *Crawler) crawlFn(ctx context.Context, action *types.Action, page *brows
 		)
 		if err := c.crawlQueue.Offer(nav); err != nil {
 			return err
+		}
+	}
+
+	// 表单动作就地派发(2026-12-24 marginalia 真机定位):FIFO 动作队列被链接洪流
+	// 充满,FillForm 排在数十个页面加载之后,爬取预算(交换上限/空闲超时)耗尽也
+	// 轮不到——浏览器级提交(页面 JS 拦截表单 → fetch POST)从未执行,登录/注册/
+	// 评论 POST 端点整族零交换。表单绑定当前页面状态,按 DOM 逆序立即派发(页面里
+	// 靠后的表单通常是内容表单,页头搜索表单最后);某表单原生提交导致页面导航后,
+	// 剩余表单元素已失效,就地停止;页面漂移由队列侧 navigateBackToStateOrigin 兜底。
+	// 未启用 AutomaticFormFill 时不派发(与入队路径的空操作等价)。
+	if c.options.AutomaticFormFill && len(formActions) > 0 {
+		for i := len(formActions) - 1; i >= 0; i-- {
+			nav := formActions[i]
+			if err := c.dispatchCrawlAction(ctx, nav, page, false); err != nil {
+				c.logger.Debug("eager form fill failed",
+					slog.String("form", nav.Form.ID),
+					slog.String("error", err.Error()),
+				)
+				continue
+			}
+			if info, ierr := page.Info(); ierr == nil && info.URL != "" && info.URL != pageState.URL {
+				break
+			}
 		}
 	}
 

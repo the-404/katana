@@ -166,7 +166,14 @@ func (c *Crawler) processForm(ctx context.Context, page *browser.BrowserPage, fo
 
 	if submitButton != nil {
 		if err := submitButton.Click(proto.InputMouseButtonLeft, 1); err != nil {
-			return err
+			// rod Click = Hover(元素稳定轮询)+ 鼠标事件;页面持续动画/重排会以
+			// "max sleep count 3 exceeded" 失败(2026-12-24 marginalia 真机定位,
+			// 登录/首页表单全部中招)。回退 JS 级 click():同步派发 click 事件 →
+			// 表单 submit → 页面 JS 拦截处理器(fetch POST)照常触发,
+			// 无命中测试/稳定性要求。
+			if _, err2 := submitButton.Eval(`() => this.click()`); err2 != nil {
+				return err2
+			}
 		}
 	}
 
